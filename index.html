@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Prompter">
+<meta name="theme-color" content="#000000">
+<title>Teleprompter</title>
+<style>
+  :root{
+    --bg:#000; --fg:#fff; --accent:#ffcc00; --panel:#141414; --line:#2a2a2a; --muted:#9a9a9a;
+    --font:64px; --margin:8%; --lh:1.35;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Arial,sans-serif;overflow:hidden;
+    -webkit-user-select:none;user-select:none;overscroll-behavior:none}
+  button,input,select,textarea{font:inherit;color:inherit}
+
+  /* ---------- Editor ---------- */
+  #editor{position:fixed;inset:0;display:flex;flex-direction:column;background:#0b0b0b;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+  #editor header{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line)}
+  #editor h1{font-size:19px;margin:0;font-weight:650;letter-spacing:.2px;flex:1}
+  #editor h1 span{color:var(--accent)}
+  .stat{color:var(--muted);font-size:14px;white-space:nowrap}
+  #script{flex:1;width:100%;resize:none;border:0;outline:0;background:#0b0b0b;color:#eee;
+    padding:20px 22px;font-size:19px;line-height:1.55;-webkit-user-select:text;user-select:text}
+  #script::placeholder{color:#555}
+  .editor-bar{display:flex;gap:10px;padding:12px 16px;border-top:1px solid var(--line);flex-wrap:wrap;align-items:center}
+  .btn{background:#222;border:1px solid #333;border-radius:12px;padding:12px 16px;font-size:16px;cursor:pointer;min-height:48px}
+  .btn:active{transform:scale(.97)}
+  .btn.primary{background:var(--accent);color:#000;border-color:var(--accent);font-weight:700;padding:12px 26px}
+  .spacer{flex:1}
+  .toggle-row{display:flex;gap:8px;flex-wrap:wrap}
+  .chip{background:#1c1c1c;border:1px solid #333;border-radius:999px;padding:10px 16px;font-size:15px;cursor:pointer;min-height:44px}
+  .chip[aria-pressed="true"]{background:var(--accent);color:#000;border-color:var(--accent);font-weight:650}
+
+  /* ---------- Prompter ---------- */
+  #prompter{position:fixed;inset:0;background:var(--bg);display:none;overflow:hidden;touch-action:none}
+  #prompter.on{display:block}
+  #flip{position:absolute;inset:0;overflow:hidden}
+  #track{position:absolute;left:0;right:0;top:0;will-change:transform;
+    padding:0 var(--margin);font-size:var(--font);line-height:var(--lh);font-weight:600;white-space:pre-wrap;word-wrap:break-word}
+  #track p{margin:0 0 .6em}
+  #track .end{color:var(--muted);text-align:center;font-size:.5em;padding-top:.5em}
+  #flip.mirror-h{transform:scaleX(-1)}
+  #flip.mirror-v{transform:scaleY(-1)}
+  #flip.mirror-h.mirror-v{transform:scale(-1,-1)}
+  #marker{position:absolute;left:0;right:0;height:0;pointer-events:none;z-index:3}
+  #marker::before,#marker::after{content:"";position:absolute;top:-14px;border:14px solid transparent}
+  #marker::before{left:6px;border-left:22px solid var(--accent)}
+  #marker::after{right:6px;border-right:22px solid var(--accent)}
+  #marker.hidden{display:none}
+  .fade-top,.fade-bot{position:absolute;left:0;right:0;height:16%;pointer-events:none;z-index:2}
+  .fade-top{top:0;background:linear-gradient(var(--bg),transparent)}
+  .fade-bot{bottom:0;background:linear-gradient(transparent,var(--bg))}
+
+  #count{position:absolute;inset:0;display:none;align-items:center;justify-content:center;font-size:30vmin;font-weight:800;
+    color:var(--accent);z-index:6;pointer-events:none}
+  #count.on{display:flex}
+
+  /* controls overlay — never mirrored */
+  #hud{position:absolute;left:0;right:0;bottom:0;z-index:10;padding:12px 14px calc(12px + env(safe-area-inset-bottom));
+    background:rgba(16,16,16,.94);border-top:1px solid #2a2a2a;transition:transform .25s, opacity .25s;
+    -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+  #hud.hide{transform:translateY(110%);opacity:0;pointer-events:none}
+  .hud-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .hud-row + .hud-row{margin-top:10px}
+  .ctl{display:flex;align-items:center;gap:8px;background:#1c1c1c;border:1px solid #2e2e2e;border-radius:12px;padding:6px 10px;min-height:48px}
+  .ctl label{font-size:13px;color:var(--muted);min-width:44px}
+  .ctl output{min-width:38px;text-align:right;font-variant-numeric:tabular-nums;font-size:15px}
+  input[type=range]{-webkit-appearance:none;appearance:none;width:130px;height:30px;background:transparent}
+  input[type=range]::-webkit-slider-runnable-track{height:6px;background:#3a3a3a;border-radius:3px}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:26px;border-radius:50%;background:var(--accent);margin-top:-10px}
+  .round{width:56px;height:56px;border-radius:50%;background:var(--accent);color:#000;border:0;font-size:24px;font-weight:800;cursor:pointer;
+    display:flex;align-items:center;justify-content:center}
+  .icon{background:#1c1c1c;border:1px solid #2e2e2e;border-radius:12px;min-width:48px;height:48px;padding:0 12px;font-size:15px;cursor:pointer}
+  .icon[aria-pressed="true"]{background:var(--accent);color:#000;border-color:var(--accent);font-weight:700}
+  #progress{position:absolute;left:0;top:0;height:3px;background:var(--accent);z-index:11;width:0}
+  #time{color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+  #showHud{position:absolute;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:9;display:none;
+    background:rgba(40,40,40,.7);border:1px solid #444;border-radius:12px;padding:10px 14px;font-size:14px;color:#ccc}
+  #hud.hide ~ #showHud{display:block}
+
+  @media (max-width:700px){ input[type=range]{width:90px} .ctl label{min-width:0} }
+  .help{color:var(--muted);font-size:13px;padding:0 18px 12px;line-height:1.5}
+  kbd{background:#222;border:1px solid #333;border-radius:4px;padding:0 5px;font-size:12px}
+</style>
+</head>
+<body>
+
+<!-- ============ EDITOR ============ -->
+<section id="editor">
+  <header>
+    <h1>Tele<span>prompter</span></h1>
+    <div class="stat" id="stats">0 words</div>
+  </header>
+  <textarea id="script" spellcheck="true" placeholder="Paste or type your script here…
+
+Blank lines start a new paragraph. It saves automatically on this device."></textarea>
+  <div class="editor-bar">
+    <div class="toggle-row">
+      <button class="chip" id="eMirrorH" aria-pressed="false">Mirror ↔</button>
+      <button class="chip" id="eMirrorV" aria-pressed="false">Flip ↕</button>
+    </div>
+    <button class="btn" id="clearBtn">Clear</button>
+    <span class="spacer"></span>
+    <button class="btn primary" id="startBtn">Start ▶</button>
+  </div>
+  <div class="help">Tap the text while it scrolls to pause or play. Drag to move it by hand. Works with Bluetooth remotes and keyboards: <kbd>Space</kbd> play/pause, <kbd>↑</kbd><kbd>↓</kbd> speed, <kbd>←</kbd><kbd>→</kbd> nudge, <kbd>M</kbd> mirror, <kbd>Esc</kbd> back to the script. On iPad, tap Share → <b>Add to Home Screen</b> to open it full screen.</div>
+</section>
+
+<!-- ============ PROMPTER ============ -->
+<section id="prompter" aria-label="Prompter">
+  <div id="progress"></div>
+  <div id="flip">
+    <div id="track"></div>
+    <div class="fade-top"></div><div class="fade-bot"></div>
+  </div>
+  <div id="marker"></div>
+  <div id="count">3</div>
+
+  <div id="hud">
+    <div class="hud-row">
+      <button class="icon" id="backBtn" title="Back to script">✎ Script</button>
+      <button class="icon" id="restartBtn" title="Back to top">⤒ Top</button>
+      <button class="round" id="playBtn" aria-label="Play">▶</button>
+      <span id="time">0:00 / 0:00</span>
+      <span class="spacer"></span>
+      <button class="icon" id="mirrorH" aria-pressed="false">Mirror ↔</button>
+      <button class="icon" id="mirrorV" aria-pressed="false">Flip ↕</button>
+      <button class="icon" id="markerBtn" aria-pressed="true">Marker</button>
+      <button class="icon" id="hideBtn" title="Hide controls">Hide ▾</button>
+    </div>
+    <div class="hud-row">
+      <div class="ctl"><label>Speed</label><input type="range" id="speed" min="1" max="40" step="1"><output id="speedOut"></output></div>
+      <div class="ctl"><label>Size</label><input type="range" id="size" min="24" max="160" step="2"><output id="sizeOut"></output></div>
+      <div class="ctl"><label>Margin</label><input type="range" id="margin" min="0" max="30" step="1"><output id="marginOut"></output></div>
+      <div class="ctl"><label>Line</label><input type="range" id="markerPos" min="10" max="70" step="1"><output id="markerPosOut"></output></div>
+      <div class="ctl"><label>Count</label>
+        <select id="countdown" style="background:transparent;border:0;font-size:15px">
+          <option value="0">Off</option><option value="3">3 s</option><option value="5">5 s</option>
+        </select>
+      </div>
+    </div>
+  </div>
+  <button id="showHud">Controls ▴</button>
+</section>
+
+<script>
+(() => {
+  // ---------- storage (safe) ----------
+  const KEY = 'teleprompter.v1';
+  const store = {
+    get(){ try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch(e){ return {}; } },
+    set(o){ try { localStorage.setItem(KEY, JSON.stringify(o)); } catch(e){} }
+  };
+  const saved = store.get();
+  const S = Object.assign({
+    script: '', speed: 10, size: 64, margin: 8, markerPos: 33,
+    mirrorH: false, mirrorV: false, marker: true, countdown: 3
+  }, saved);
+  const save = () => store.set(S);
+
+  // ---------- elements ----------
+  const $ = id => document.getElementById(id);
+  const editor=$('editor'), prompter=$('prompter'), ta=$('script'), track=$('track'), flip=$('flip'),
+        marker=$('marker'), hud=$('hud'), playBtn=$('playBtn'), countEl=$('count'), progress=$('progress'), timeEl=$('time');
+  const root = document.documentElement.style;
+
+  // ---------- editor ----------
+  ta.value = S.script;
+  const updateStats = () => {
+    const words = (ta.value.trim().match(/\S+/g) || []).length;
+    const mins = words / 140;
+    $('stats').textContent = words + ' words · ~' + fmt(mins*60) + ' read';
+  };
+  ta.addEventListener('input', () => { S.script = ta.value; save(); updateStats(); });
+  let clearArmed = 0;
+  $('clearBtn').onclick = () => {
+    const b = $('clearBtn');
+    if (!ta.value) return;
+    if (!clearArmed){ b.textContent = 'Tap again to clear'; clearArmed = setTimeout(() => { b.textContent='Clear'; clearArmed=0; }, 2500); return; }
+    clearTimeout(clearArmed); clearArmed = 0; b.textContent = 'Clear';
+    ta.value=''; S.script=''; save(); updateStats();
+  };
+  updateStats();
+
+  // ---------- settings ----------
+  const sliders = {
+    speed:     v => v,
+    size:      v => v + 'px',
+    margin:    v => v + '%',
+    markerPos: v => v + '%'
+  };
+  function applyLook(){
+    root.setProperty('--font', S.size + 'px');
+    root.setProperty('--margin', S.margin + '%');
+    flip.classList.toggle('mirror-h', S.mirrorH);
+    flip.classList.toggle('mirror-v', S.mirrorV);
+    marker.classList.toggle('hidden', !S.marker);
+    marker.style.top = S.markerPos + '%';
+    ['mirrorH','eMirrorH'].forEach(id => $(id).setAttribute('aria-pressed', S.mirrorH));
+    ['mirrorV','eMirrorV'].forEach(id => $(id).setAttribute('aria-pressed', S.mirrorV));
+    $('markerBtn').setAttribute('aria-pressed', S.marker);
+    for (const k in sliders){ $(k).value = S[k]; $(k+'Out').textContent = sliders[k](S[k]); }
+    $('countdown').value = String(S.countdown);
+  }
+  for (const k in sliders){
+    $(k).addEventListener('input', e => {
+      const before = anchorRatio();
+      S[k] = +e.target.value; save(); applyLook();
+      if (k === 'size' || k === 'margin') restoreAnchor(before);
+      updateTime();
+    });
+  }
+  $('countdown').onchange = e => { S.countdown = +e.target.value; save(); };
+  const toggle = (k) => { S[k] = !S[k]; save(); applyLook(); };
+  $('mirrorH').onclick = $('eMirrorH').onclick = () => toggle('mirrorH');
+  $('mirrorV').onclick = $('eMirrorV').onclick = () => toggle('mirrorV');
+  $('markerBtn').onclick = () => toggle('marker');
+  applyLook();
+
+  // ---------- render script ----------
+  function render(){
+    const text = S.script.trim() || 'Your script is empty. Tap ✎ Script to add one.';
+    track.innerHTML = '';
+    text.split(/\n\s*\n/).forEach(para => {
+      const p = document.createElement('p'); p.textContent = para.trim();
+      track.appendChild(p);
+    });
+    const end = document.createElement('div'); end.className='end'; end.textContent = '— END —';
+    track.appendChild(end);
+  }
+
+  // ---------- scrolling engine ----------
+  // pos = how many px the text has moved up. Text starts with its first line on the marker line.
+  let pos = 0, playing = false, last = 0, raf = 0, counting = null;
+  const viewH = () => prompter.clientHeight;
+  const startOffset = () => viewH() * S.markerPos / 100 - S.size * 0.7;
+  const maxPos = () => Math.max(0, track.scrollHeight - S.size * 1.5);
+  const pxPerSec = () => S.speed * S.size * 0.09; // speed scales with text size so "speed 10" feels similar at any size
+
+  function draw(){
+    track.style.transform = 'translate3d(0,' + (startOffset() - pos) + 'px,0)';
+    const m = maxPos();
+    progress.style.width = (m ? Math.min(100, pos / m * 100) : 0) + '%';
+  }
+  function frame(t){
+    if (!playing) return;
+    const dt = Math.min(0.1, (t - last) / 1000); last = t;
+    pos += pxPerSec() * dt;
+    if (pos >= maxPos()){ pos = maxPos(); draw(); pause(); return; }
+    draw(); updateTime();
+    raf = requestAnimationFrame(frame);
+  }
+  function play(){
+    if (playing || counting) return;
+    if (pos >= maxPos()) pos = 0;
+    const n = S.countdown;
+    if (n > 0 && pos === 0){
+      let c = n; countEl.textContent = c; countEl.classList.add('on');
+      counting = setInterval(() => {
+        c--; if (c > 0){ countEl.textContent = c; return; }
+        clearInterval(counting); counting = null; countEl.classList.remove('on'); go();
+      }, 1000);
+      setPlayIcon(true); keepAwake(true); autoHide(); return;
+    }
+    go();
+  }
+  function go(){ playing = true; last = performance.now(); setPlayIcon(true); keepAwake(true); autoHide(); raf = requestAnimationFrame(frame); }
+  function pause(){
+    if (counting){ clearInterval(counting); counting=null; countEl.classList.remove('on'); }
+    playing = false; cancelAnimationFrame(raf); setPlayIcon(false); showHud(); updateTime();
+  }
+  const togglePlay = () => (playing || counting) ? pause() : play();
+  function setPlayIcon(p){ playBtn.textContent = p ? '❚❚' : '▶'; playBtn.setAttribute('aria-label', p ? 'Pause' : 'Play'); }
+
+  function fmt(s){ s = Math.max(0, Math.round(s)); return Math.floor(s/60) + ':' + String(s%60).padStart(2,'0'); }
+  function updateTime(){
+    const v = pxPerSec(); if (!v) return;
+    timeEl.textContent = fmt(pos / v) + ' / ' + fmt(maxPos() / v);
+  }
+  // keep same place in the script when text size changes
+  const anchorRatio = () => { const m = maxPos(); return m ? pos / m : 0; };
+  const restoreAnchor = r => { pos = r * maxPos(); draw(); };
+
+  // ---------- open / close ----------
+  function openPrompter(){
+    S.script = ta.value; save();
+    render(); editor.style.display = 'none'; prompter.classList.add('on');
+    pos = 0; showHud(); requestAnimationFrame(() => { draw(); updateTime(); });
+    tryFullscreen();
+  }
+  function closePrompter(){
+    pause(); keepAwake(false); prompter.classList.remove('on'); editor.style.display = '';
+    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(()=>{});
+  }
+  $('startBtn').onclick = openPrompter;
+  $('backBtn').onclick = closePrompter;
+  $('restartBtn').onclick = () => { pause(); pos = 0; draw(); updateTime(); };
+  playBtn.onclick = togglePlay;
+  function tryFullscreen(){
+    const el = document.documentElement;
+    const fn = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (fn) try { const r = fn.call(el); if (r && r.catch) r.catch(()=>{}); } catch(e){}
+  }
+
+  // ---------- HUD show / hide ----------
+  let hideTimer = 0;
+  function showHud(){ hud.classList.remove('hide'); clearTimeout(hideTimer); }
+  function hideHud(){ hud.classList.add('hide'); }
+  function autoHide(){ clearTimeout(hideTimer); hideTimer = setTimeout(() => { if (playing || counting) hideHud(); }, 2500); }
+  $('hideBtn').onclick = hideHud;
+  $('showHud').onclick = e => { e.stopPropagation(); showHud(); };
+
+  // ---------- touch: tap = play/pause, drag = scrub ----------
+  let startY = 0, startPos = 0, moved = false, wasPlaying = false, touchId = null;
+  flip.addEventListener('pointerdown', e => {
+    touchId = e.pointerId; startY = e.clientY; startPos = pos; moved = false; wasPlaying = playing;
+    flip.setPointerCapture(e.pointerId);
+  });
+  flip.addEventListener('pointermove', e => {
+    if (e.pointerId !== touchId) return;
+    let dy = e.clientY - startY;
+    if (!moved && Math.abs(dy) < 8) return;
+    if (!moved){ moved = true; if (playing){ playing = false; cancelAnimationFrame(raf); } }
+    if (S.mirrorV) dy = -dy;
+    pos = Math.min(maxPos(), Math.max(0, startPos - dy)); draw(); updateTime();
+  });
+  flip.addEventListener('pointerup', e => {
+    if (e.pointerId !== touchId) return; touchId = null;
+    if (!moved){ togglePlay(); return; }
+    if (wasPlaying){ playing = true; last = performance.now(); raf = requestAnimationFrame(frame); }
+  });
+  flip.addEventListener('pointercancel', () => { touchId = null; });
+
+  // ---------- keyboard / Bluetooth remotes ----------
+  document.addEventListener('keydown', e => {
+    if (!prompter.classList.contains('on')) return;
+    const k = e.key;
+    if (k === ' ' || k === 'Enter' || k === 'k' || k === 'MediaPlayPause'){ e.preventDefault(); togglePlay(); }
+    else if (k === 'ArrowUp'){ e.preventDefault(); S.speed = Math.min(40, S.speed + 1); save(); applyLook(); updateTime(); }
+    else if (k === 'ArrowDown'){ e.preventDefault(); S.speed = Math.max(1, S.speed - 1); save(); applyLook(); updateTime(); }
+    else if (k === 'ArrowRight' || k === 'PageDown'){ e.preventDefault(); pos = Math.min(maxPos(), pos + viewH()*0.25); draw(); updateTime(); }
+    else if (k === 'ArrowLeft' || k === 'PageUp'){ e.preventDefault(); pos = Math.max(0, pos - viewH()*0.25); draw(); updateTime(); }
+    else if (k === 'm' || k === 'M'){ toggle('mirrorH'); }
+    else if (k === 'Home'){ pos = 0; draw(); updateTime(); }
+    else if (k === 'Escape'){ closePrompter(); }
+  });
+
+  // ---------- keep screen awake while prompting ----------
+  let lock = null;
+  async function keepAwake(on){
+    try {
+      if (on && 'wakeLock' in navigator && !lock){ lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => lock = null); }
+      if (!on && lock){ await lock.release(); lock = null; }
+    } catch(e){}
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && prompter.classList.contains('on')) keepAwake(true); });
+
+  window.addEventListener('resize', () => { if (prompter.classList.contains('on')){ draw(); updateTime(); } });
+})();
+</script>
+</body>
+</html>
